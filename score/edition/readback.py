@@ -35,5 +35,6 @@ def render_edition(edition: PublishedEdition) -> str:
 <h1>{escape(snapshot.title)} · 定稿 {entry.number}</h1>
 <p>源自工作版 {entry.revision} · 小节 {escape(entry.first)} 至 {escape(entry.last)}</p>
 {render_grid(snapshot.grid, snapshot.cues)}
-<p><a id="edition-link" href="{escape(edition_url(entry.number))}">领取此定稿的固定地址</a></p>
+<p><a id="edition-link" href="{escape(edition_url(entry.number))}">领取此定稿的固定地址</a> ·
+   <a id="breath-desk-link" href="/breath?edition={entry.number}">为此定稿安排声部换气表</a></p>
 </section>''')

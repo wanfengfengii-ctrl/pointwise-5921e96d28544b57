@@ -30,4 +30,9 @@ thead { background: #dce9ec; }
 th[scope=row] { white-space: nowrap; }
 .rest { background: #f0f4f6; }
 small { display: block; color: #245765; white-space: nowrap; }
+.badge { display: inline-block; padding: .15rem .5rem; border-radius: 999px; background: #e7eef0; color: #245765; font-size: .85rem; }
+.badge.locked { background: #fcebe5; color: #682a23; }
+#breath-rules { margin: 1rem 0; }
+#breath-rules h2 { margin-top: 0; }
+:disabled { opacity: .55; cursor: not-allowed; }
 :focus-visible { outline: 2px solid #cf6c1d; outline-offset: 2px; }

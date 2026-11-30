@@ -9,6 +9,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+from score.breath.eligibility import BreathValidation
+from score.breath import service as breath_service
+from score.breath import store as breath_store
+from score.breath.render import render_desk, render_pickup, render_plan_view
 from score.edit.commit import EditNotFound, InvalidEdit, submit_edit
 from score.edition.catalogue import list_editions
 from score.edition.publish import PublishError, initialize_edition_store, publish_edition
@@ -60,6 +64,24 @@ def _number(fields: dict[str, str], name: str) -> int:
     if not 0 < value < 2**63:
         raise RequestError(f'{name} 超出号码范围')
     return value
+
+
+def _beat_field(fields: dict[str, str], name: str) -> int:
+    raw = _required(fields, name)
+    try:
+        value = int(raw)
+    except ValueError as error:
+        raise RequestError(f'{name} 必须是整数拍位') from error
+    if value < 0:
+        raise RequestError(f'{name} 不能为负')
+    return value
+
+
+def _flag_field(fields: dict[str, str], name: str) -> bool:
+    raw = _required(fields, name)
+    if raw not in ('0', '1'):
+        raise RequestError(f'{name} 只能取 0 或 1')
+    return raw == '1'
 
 
 def _home(db: sqlite3.Connection) -> str:
@@ -121,6 +143,13 @@ class ScoreHandler(BaseHTTPRequestHandler):
             self._reply(200, render_preview(preview))
         elif path == '/edition':
             self._reply(200, render_edition(read_edition(db, _number(fields, 'number'))))
+        elif path == '/breath':
+            self._reply(200, render_desk(breath_service.desk_view(db, _number(fields, 'edition'))))
+        elif path == '/breath/plan':
+            edition = _number(fields, 'edition')
+            plan_view = breath_service.plan_history_view(db, edition, _number(fields, 'plan'))
+            snapshot = read_edition(db, edition).snapshot
+            self._reply(200, render_plan_view(edition, plan_view, snapshot))
         else:
             self._error(404, '页面不存在')
 
@@ -135,6 +164,39 @@ class ScoreHandler(BaseHTTPRequestHandler):
             entry = publish_edition(db, _number(fields, 'revision'), _required(fields, 'first'), _required(fields, 'last'))
             body = render_edition(read_edition(db, entry.number))
             self._reply(201, body, location=edition_url(entry.number))
+        elif path == '/breath/apply':
+            fields = _fields(self._body())
+            edition = _number(fields, 'edition')
+            app_id = breath_service.add_application(
+                db, edition,
+                _required(fields, 'voice'), _required(fields, 'bar'),
+                _beat_field(fields, 'first_beat'), _beat_field(fields, 'last_beat'),
+            )
+            self._reply(201, render_desk(breath_service.desk_view(db, edition)))
+        elif path == '/breath/window':
+            fields = _fields(self._body())
+            edition = _number(fields, 'edition')
+            mode = _required(fields, 'mode')
+            breath_service.change_window(
+                db, edition, _number(fields, 'app_id'),
+                _beat_field(fields, 'first_beat'), _beat_field(fields, 'last_beat'), mode=mode,
+            )
+            self._reply(200, render_desk(breath_service.desk_view(db, edition)))
+        elif path == '/breath/start':
+            fields = _fields(self._body())
+            edition = _number(fields, 'edition')
+            breath_service.mark_bar_started(db, edition, _required(fields, 'bar'))
+            self._reply(200, render_desk(breath_service.desk_view(db, edition)))
+        elif path == '/breath/pickup':
+            fields = _fields(self._body())
+            edition = _number(fields, 'edition')
+            protected = _flag_field(fields, 'protected')
+            plan_view = breath_service.pickup_table(
+                db, edition, _required(fields, 'voice'), protected=protected
+            )
+            self._reply(200, render_pickup(
+                edition, _required(fields, 'voice'), plan_view, protected
+            ))
         else:
             self._error(404, '页面不存在')
 
@@ -149,9 +211,11 @@ class ScoreHandler(BaseHTTPRequestHandler):
                     self._post(db, target.path)
                 else:
                     self._get(db, target.path, _fields(target.query))
-        except (WorksheetNotFound, EditNotFound, PreviewNotFound, EditionNotFound) as error:
+        except (WorksheetNotFound, EditNotFound, PreviewNotFound, EditionNotFound,
+                breath_service.BreathNotFound) as error:
             self._error(404, str(error))
-        except (InvalidEdit, InvalidPracticeRange, ValueError) as error:
+        except (InvalidEdit, InvalidPracticeRange, BreathValidation,
+                breath_service.BreathRuleError, ValueError) as error:
             self._error(400, str(error))
         except PublishError as error:
             self.log_error('publish failed: %s', error.__cause__)
@@ -196,6 +260,7 @@ def main(argv: list[str] | None = None) -> int:
         with closing(connect_score(args.db)) as db:
             initialize_source_store(db)
             initialize_edition_store(db)
+            breath_store.initialize_breath_store(db)
             if args.command == 'import':
                 revision = import_score(db, json.loads(args.file.read_text(encoding='utf-8')))
             else:
